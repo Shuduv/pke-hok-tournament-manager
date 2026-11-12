@@ -5,7 +5,7 @@ import { get, ref, runTransaction, set, update } from 'firebase/database'
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signOut, type Auth } from '@firebase/auth'
 import { deleteApp, initializeApp, type FirebaseApp } from '@firebase/app'
 import { readFile } from 'node:fs/promises'
-import { addTeam, createTournament, editTeam, generateRound, recordWinner, setMaxTeamSize, startTournament, TournamentSchema } from '../src/domain/tournament'
+import { addTeam, createTournament, editTeam, generateRound, recordThirdPlaceWinner, recordWinner, setMaxTeamSize, startTournament, TournamentSchema } from '../src/domain/tournament'
 import { generateUuid } from '../src/domain/uuid'
 import { createTournamentRecord, persistTournamentMutation } from '../src/services/firebaseTransactions'
 import { signInWithLogin } from '../src/services/firebaseLogin'
@@ -88,7 +88,7 @@ describe('Realtime Database authorization rules', () => {
 
   it('persists first and later teams, restores omitted nested arrays, and advances tournament results', async () => {
     const organizer = environment.authenticatedContext('organizer').database()
-    const tournament = createTournament({ name: 'Lifecycle test', scoring: 'winner', visibility: 'private', ownerUid: 'organizer', maxTeamSize: 4 })
+    const tournament = createTournament({ name: 'Lifecycle test', scoring: 'winner', visibility: 'private', ownerUid: 'organizer', maxTeamSize: 4, rankingMode: 'top3' })
     await assertSucceeds(createTournamentRecord(organizer, tournament, 'organizer'))
     await assertSucceeds(get(ref(organizer, `tournaments/${tournament.id}`)))
 
@@ -122,8 +122,13 @@ describe('Realtime Database authorization rules', () => {
     expect(saved.rounds.at(-1)?.status).toBe('ready')
     saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => generateRound(current)))
     expect(saved.rounds).toHaveLength(2)
+    expect(saved.thirdPlaceMatch).toMatchObject({ status: 'pending' })
+    const persistedBronze = TournamentSchema.parse((await get(ref(organizer, `tournaments/${tournament.id}`))).val()).thirdPlaceMatch
+    expect(persistedBronze?.status).toBe('pending')
     const final = saved.rounds.at(-1)!.matches.find(match => match.status === 'pending')!
     saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => recordWinner(current, saved.rounds.at(-1)!.id, final.id, final.teamAId!, null, null)))
+    expect(saved.status).toBe('active')
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => recordThirdPlaceWinner(current, current.thirdPlaceMatch!.teamAId!, null, null)))
 
     const refreshed = TournamentSchema.parse((await get(ref(organizer, `tournaments/${tournament.id}`))).val())
     expect(refreshed.status).toBe('completed')
@@ -188,6 +193,7 @@ describe('Realtime Database authorization rules', () => {
     await assertSucceeds(set(ref(organizer, path), { ...loaded, maxTeamSize: 6 }))
     await assertFails(set(ref(organizer, path), { ...loaded, maxTeamSize: 0 }))
     await assertFails(set(ref(organizer, path), { ...loaded, maxTeamSize: 2.5 }))
+    await assertFails(set(ref(organizer, path), { ...loaded, rankingMode: 'top5' }))
   })
 
   it('allows admins to list private tournaments', async () => {

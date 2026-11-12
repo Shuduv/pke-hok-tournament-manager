@@ -9,8 +9,8 @@ export function completedRoundCount(tournament: Pick<Tournament, 'rounds'>): num
   return tournament.rounds.filter(round => round.matches.length > 0 && round.matches.every(match => match.status !== 'pending')).length
 }
 
-export function playedMatchCount(tournament: Pick<Tournament, 'rounds'>): number {
-  return tournament.rounds.reduce((total, round) => total + round.matches.filter(match => match.status === 'completed').length, 0)
+export function playedMatchCount(tournament: Pick<Tournament, 'rounds' | 'thirdPlaceMatch'>): number {
+  return tournament.rounds.reduce((total, round) => total + round.matches.filter(match => match.status === 'completed').length, 0) + (tournament.thirdPlaceMatch?.status === 'completed' ? 1 : 0)
 }
 
 /** Link only persisted team movement from a match to the match that team actually entered next. */

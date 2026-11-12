@@ -6,11 +6,20 @@ export const TeamSchema = z.object({ id: z.string().uuid(), name: z.string().min
 export const MatchSchema = z.object({ id: z.string().uuid(), teamAId: z.string().uuid().nullable(), teamBId: z.string().uuid().nullable().default(null), status: z.enum(['pending', 'completed', 'bye']), winnerId: z.string().uuid().nullable().default(null), scoreA: z.number().int().nonnegative().nullable().default(null), scoreB: z.number().int().nonnegative().nullable().default(null), completedAt: z.number().nullable().default(null), version: z.number().int().nonnegative() })
 export const RoundSchema = z.object({ id: z.string().uuid(), number: z.number().int().positive(), status: z.enum(['active', 'lucky-loser-pending', 'ready', 'finalized']), matches: z.array(MatchSchema).default([]), byeEligible: z.array(z.string().uuid()).default([]), luckyLoserEligible: z.array(z.string().uuid()).default([]), luckyLoserId: z.string().uuid().nullable().default(null), luckyLoserDrawnAt: z.number().nullable().default(null), })
 export const TournamentSchema = z.object({
-  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), maxTeamSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(2), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
+  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), rankingMode: z.enum(['top1', 'top3']).default('top1'), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), maxTeamSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(2), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), thirdPlaceMatch: MatchSchema.nullable().default(null), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
 }).superRefine((tournament, context) => {
   tournament.teams.forEach((team, index) => {
     if (team.players.length > tournament.maxTeamSize) context.addIssue({ code: 'custom', path: ['teams', index, 'players'], message: `A(z) ${team.name} csapatban több játékos van a megengedettnél (${tournament.maxTeamSize}).` })
   })
+  const bronze = tournament.thirdPlaceMatch
+  if (bronze) {
+    if (!bronze.teamAId || !bronze.teamBId || bronze.teamAId === bronze.teamBId || !tournament.teams.some(team => team.id === bronze.teamAId) || !tournament.teams.some(team => team.id === bronze.teamBId) || bronze.status === 'bye') context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A bronzmérkőzés résztvevői érvénytelenek.' })
+    if (bronze.status === 'completed' && bronze.winnerId !== bronze.teamAId && bronze.winnerId !== bronze.teamBId) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch', 'winnerId'], message: 'A bronzmérkőzés győztese nem résztvevő.' })
+    if (bronze.status === 'pending' && bronze.winnerId !== null) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch', 'winnerId'], message: 'A még le nem játszott bronzmérkőzésnek nem lehet győztese.' })
+    if (tournament.scoring === 'winner' && (bronze.scoreA !== null || bronze.scoreB !== null)) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A győztes alapú pontozás nem tárolhat bronzmérkőzés pontszámot.' })
+    if (tournament.scoring === 'score' && bronze.status === 'completed' && (bronze.scoreA === null || bronze.scoreB === null || bronze.scoreA === bronze.scoreB || bronze.winnerId !== (bronze.scoreA > bronze.scoreB ? bronze.teamAId : bronze.teamBId))) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A bronzmérkőzés pontszáma és győztese nem egyezik.' })
+    if (bronze.status === 'pending' && (bronze.scoreA !== null || bronze.scoreB !== null)) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A még le nem játszott bronzmérkőzés nem tartalmazhat pontszámot.' })
+  }
 })
 
 export type Team = z.infer<typeof TeamSchema>
@@ -40,9 +49,11 @@ export function chooseSecure<T>(items: readonly T[]): T {
   return secureShuffle(items)[0]!
 }
 
-export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string; maxTeamSize?: number }): Tournament {
+export type RankingMode = 'top1' | 'top3'
+
+export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string; maxTeamSize?: number; rankingMode?: RankingMode }): Tournament {
   const now = Date.now()
-  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, maxTeamSize: input.maxTeamSize ?? 2, teams: [], rounds: [], championId: null, closed: false })
+  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, rankingMode: input.rankingMode ?? 'top1', status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, maxTeamSize: input.maxTeamSize ?? 2, teams: [], rounds: [], thirdPlaceMatch: null, championId: null, closed: false })
 }
 
 export function addTeam(t: Tournament, input: { name: string; players?: string[]; player1?: string; player2?: string }): Tournament {
@@ -61,7 +72,7 @@ export function reopenTeamRegistration(t: Tournament, expectedVersion?: number):
   assert(!t.closed, 'A lezárt bajnokság nem szerkeszthető.')
   if (expectedVersion !== undefined) assert(t.version === expectedVersion, 'A bajnokság időközben megváltozott. Frissítsd az oldalt, majd próbáld újra.')
   const teams = t.teams.map(team => ({ ...team, byeCount: 0, luckyLoser: false }))
-  return updated(t, { status: 'registration', teams, rounds: [], championId: null })
+  return updated(t, { status: 'registration', teams, rounds: [], thirdPlaceMatch: null, championId: null })
 }
 
 export function editTeam(t: Tournament, teamId: string, input: { name: string; players?: string[]; player1?: string; player2?: string }): Tournament {
@@ -91,6 +102,7 @@ export function removeTeam(t: Tournament, teamId: string): Tournament {
 
 export function startTournament(t: Tournament): Tournament {
   assert(t.status === 'registration' && t.teams.length >= 2, 'Legalább két nevezett csapat szükséges.')
+  assert(t.rankingMode !== 'top3' || t.teams.length >= 3, 'A TOP 3 helyezéshez legalább 3 csapat szükséges. Állítsd TOP 1-re, vagy nevezzetek még csapatot.')
   const next = updated(t, { status: 'active' })
   return generateRound(next)
 }
@@ -118,7 +130,70 @@ export function generateRound(t: Tournament): Tournament {
   const round: Round = { id: uuid(), number, status: 'active', matches, byeEligible: byeEligible.map(team => team.id), luckyLoserEligible: eligible, luckyLoserId: null, luckyLoserDrawnAt: null }
   const updatedTeams = bye ? t.teams.map(team => team.id === bye!.id ? { ...team, byeCount: team.byeCount + 1 } : team) : t.teams
   const finalizedRounds = t.rounds.map((previous, index) => index === t.rounds.length - 1 ? { ...previous, status: 'finalized' as const } : previous)
-  return updated(t, { teams: updatedTeams, rounds: [...finalizedRounds, round] })
+  let thirdPlaceMatch = t.thirdPlaceMatch
+  if (t.rankingMode === 'top3' && matches.length === 1 && matches[0]!.teamBId) {
+    const finalists = new Set([matches[0]!.teamAId!, matches[0]!.teamBId!])
+    const participants = getThirdPlaceParticipantsFromRound(t.rounds.at(-1), finalists)
+    if (participants && (!thirdPlaceMatch || thirdPlaceMatch.teamAId !== participants[0] || thirdPlaceMatch.teamBId !== participants[1])) thirdPlaceMatch = createThirdPlaceMatch(participants)
+  }
+  return updated(t, { teams: updatedTeams, rounds: [...finalizedRounds, round], thirdPlaceMatch })
+}
+
+export function setRankingMode(t: Tournament, rankingMode: RankingMode): Tournament {
+  if (rankingMode === t.rankingMode) return t
+  if (rankingMode === 'top3') assert(t.teams.length >= 3, 'A TOP 3 helyezéshez legalább 3 nevezett csapat szükséges.')
+  let thirdPlaceMatch = t.thirdPlaceMatch
+  if (rankingMode === 'top3' && !thirdPlaceMatch) {
+    const final = getFinalMatch(t)
+    const finalRoundIndex = final ? t.rounds.length - 1 : -1
+    const semifinalRound = final ? t.rounds[finalRoundIndex - 1] : t.rounds.at(-1)
+    const finalists = final ? new Set([final.teamAId!, final.teamBId!]) : undefined
+    const participants = getThirdPlaceParticipantsFromRound(semifinalRound, finalists)
+    if (participants) thirdPlaceMatch = createThirdPlaceMatch(participants)
+  }
+  const final = getFinalMatch(t)
+  const finalWinner = final?.status === 'completed' ? final.winnerId : null
+  const bronzeComplete = thirdPlaceMatch?.status === 'completed'
+  const completed = Boolean(finalWinner) && (rankingMode === 'top1' || !thirdPlaceMatch || bronzeComplete)
+  return updated(t, {
+    rankingMode,
+    thirdPlaceMatch,
+    status: finalWinner ? completed ? 'completed' : 'active' : t.status,
+    championId: completed ? finalWinner : null
+  })
+}
+
+export function recordThirdPlaceWinner(t: Tournament, winnerId: string, scoreA: number | null, scoreB: number | null): Tournament {
+  assert(!t.closed && t.rankingMode === 'top3' && t.status === 'active', 'A bronzmérkőzés nem módosítható.')
+  const match = t.thirdPlaceMatch
+  assert(match?.status === 'pending' && match.teamAId && match.teamBId, 'Nincs lejátszható bronzmérkőzés.')
+  assert(winnerId === match.teamAId || winnerId === match.teamBId, 'A győztes nem résztvevője a bronzmérkőzésnek.')
+  ;[scoreA, scoreB] = validateScores(t.scoring, match.teamAId, match.teamBId, winnerId, scoreA, scoreB)
+  const thirdPlaceMatch = { ...match, status: 'completed' as const, winnerId, scoreA, scoreB, completedAt: Date.now(), version: match.version + 1 }
+  const final = getFinalMatch(t)
+  const championId = final?.status === 'completed' ? final.winnerId : null
+  return updated(t, { thirdPlaceMatch, status: championId ? 'completed' : 'active', championId })
+}
+
+export function correctThirdPlaceResult(t: Tournament, winnerId: string, scoreA: number | null, scoreB: number | null): Tournament {
+  assert(!t.closed && t.rankingMode === 'top3' && t.thirdPlaceMatch?.status === 'completed', 'Nincs javítható bronzmérkőzés-eredmény.')
+  const match = t.thirdPlaceMatch
+  assert(match.teamAId && match.teamBId && (winnerId === match.teamAId || winnerId === match.teamBId), 'A győztes nem résztvevője a bronzmérkőzésnek.')
+  ;[scoreA, scoreB] = validateScores(t.scoring, match.teamAId, match.teamBId, winnerId, scoreA, scoreB)
+  const final = getFinalMatch(t)
+  const championId = final?.status === 'completed' ? final.winnerId : null
+  return updated(t, { thirdPlaceMatch: { ...match, winnerId, scoreA, scoreB, completedAt: Date.now(), version: match.version + 1 }, status: championId ? 'completed' : 'active', championId })
+}
+
+export function getTournamentPlaces(t: Tournament): { first: string | null; second: string | null; third: string | null; thirdPlaceUndetermined: boolean } {
+  const final = getFinalMatch(t)
+  if (!final || final.status !== 'completed' || !final.winnerId || !final.teamAId || !final.teamBId) return { first: null, second: null, third: null, thirdPlaceUndetermined: false }
+  return {
+    first: final.winnerId,
+    second: final.winnerId === final.teamAId ? final.teamBId : final.teamAId,
+    third: t.thirdPlaceMatch?.status === 'completed' ? t.thirdPlaceMatch.winnerId : null,
+    thirdPlaceUndetermined: t.rankingMode === 'top3' && !t.thirdPlaceMatch
+  }
 }
 
 /** Removes this round and all dependent rounds, preserving earlier completed history. */
@@ -129,7 +204,7 @@ export function rollbackToRound(t: Tournament, roundId: string, expectedVersion?
   assert(index >= 0, 'A visszaállítandó forduló nem található.')
   const rounds = t.rounds.slice(0, index)
   if (rounds.length) rounds[rounds.length - 1] = { ...rounds.at(-1)!, status: 'ready' }
-  return updated(t, { status: 'active', rounds, teams: recalculateTeamHistory(t.teams, rounds), championId: null })
+  return updated(t, { status: 'active', rounds, teams: recalculateTeamHistory(t.teams, rounds), thirdPlaceMatch: index < t.rounds.length - 1 ? null : t.thirdPlaceMatch, championId: null })
 }
 
 /** Atomic domain operation used by the explicit round-regeneration action. */
@@ -167,7 +242,7 @@ export function correctMatchResult(t: Tournament, roundId: string, matchId: stri
   const allDone = correctedMatches.every(item => item.status !== 'pending')
   const correctedRound: Round = { ...round, matches: correctedMatches, status: allDone ? 'ready' : 'active', luckyLoserEligible: [], luckyLoserId: null, luckyLoserDrawnAt: null }
   const rounds = [...t.rounds.slice(0, roundIndex), correctedRound]
-  const provisional = updated(t, { status: 'active', championId: null, rounds, teams: recalculateTeamHistory(t.teams, rounds) })
+  const provisional = updated(t, { status: 'active', championId: null, rounds, thirdPlaceMatch: roundIndex < t.rounds.length - 1 ? null : t.thirdPlaceMatch, teams: recalculateTeamHistory(t.teams, rounds) })
   return allDone ? settleRound(provisional, roundId) : provisional
 }
 
@@ -176,7 +251,10 @@ export function settleRound(t: Tournament, roundId: string): Tournament {
   assert(round && round.matches.every(m => m.status !== 'pending'), 'A fordulóban még van befejezetlen mérkőzés.')
   const winners = round.matches.flatMap(m => m.status === 'bye' && m.teamAId ? [m.teamAId] : m.status === 'completed' && m.winnerId ? [m.winnerId] : [])
   if (winners.length === 1) {
-    const finished = updated(t, { status: 'completed', championId: winners[0]! , rounds: t.rounds.map(r => r.id === roundId ? { ...r, status: 'finalized' } : r) })
+    const bronzePending = t.rankingMode === 'top3' && t.thirdPlaceMatch?.status === 'pending'
+    const bronzeComplete = t.rankingMode === 'top3' && t.thirdPlaceMatch?.status === 'completed'
+    const finished = updated(t, { status: bronzePending ? 'active' : 'completed', championId: bronzePending ? null : winners[0]!, rounds: t.rounds.map(r => r.id === roundId ? { ...r, status: 'finalized' } : r) })
+    if (bronzeComplete) return updated(finished, { championId: winners[0]!, status: 'completed' })
     return finished
   }
   const losers = round.matches.filter(m => m.status === 'completed' && m.winnerId).map(m => m.teamAId === m.winnerId ? m.teamBId! : m.teamAId!).filter(id => !getTeam(t, id).luckyLoser)
@@ -284,6 +362,22 @@ export function importArchive(value: unknown): Tournament {
 export function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
 export function getTeam(t: Tournament, id: string): Team { const team = t.teams.find(item => item.id === id); if (!team) throw new Error('A csapat nem található.'); return team }
 function updated(t: Tournament, patch: Partial<Tournament>): Tournament { return TournamentSchema.parse({ ...t, ...patch, version: t.version + 1, updatedAt: Date.now() }) }
+function getFinalMatch(t: Tournament): Match | null {
+  const matches = t.rounds.at(-1)?.matches
+  if (!matches || matches.length !== 1) return null
+  const match = matches[0]!
+  return match.status !== 'bye' && match.teamAId && match.teamBId ? match : null
+}
+function getThirdPlaceParticipantsFromRound(round: Round | undefined, finalists?: Set<string>): [string, string] | null {
+  if (!round || round.matches.length !== 2 || round.matches.some(match => match.status !== 'completed' || !match.teamAId || !match.teamBId || !match.winnerId)) return null
+  const winners = new Set(round.matches.map(match => match.winnerId!))
+  if (finalists && (winners.size !== 2 || winners.size !== finalists.size || [...winners].some(id => !finalists.has(id)))) return null
+  const losers = round.matches.map(match => match.winnerId === match.teamAId ? match.teamBId! : match.teamAId!)
+  return losers[0] !== losers[1] ? [losers[0]!, losers[1]!] : null
+}
+function createThirdPlaceMatch(participants: [string, string]): Match {
+  return { id: uuid(), teamAId: participants[0], teamBId: participants[1], status: 'pending', winnerId: null, scoreA: null, scoreB: null, completedAt: null, version: 0 }
+}
 function cleanPlayers(values: Array<string | undefined>): string[] {
   return values.map(value => value?.trim() ?? '').filter(Boolean)
 }
