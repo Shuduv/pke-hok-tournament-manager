@@ -1,0 +1,36 @@
+{
+  "name": "pke-hok-tournament-manager",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude scripts/rtdb-rules.test.ts",
+    "test:rules:unit": "vitest run scripts/rtdb-rules.test.ts",
+    "test:rules": "firebase emulators:exec --only database --project demo-pke-hok \"npm run test:rules:unit\""
+  },
+  "dependencies": {
+    "@firebase/app": "^0.16.6",
+    "@firebase/auth": "^1.13.10",
+    "@firebase/database": "^1.1.6",
+    "@vitejs/plugin-react": "^4.3.4",
+    "lucide-react": "^0.468.0",
+    "motion": "^11.15.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "firebase": "^13.3.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.1",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^5.1.0"
+  }
+}
