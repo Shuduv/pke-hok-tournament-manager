@@ -7,3 +7,5 @@
 - A final is the round with two teams. Its winner is champion; no Lucky Loser draw follows a final.
 - **Csak győztes** records a winner and leaves both scores null. **Pontszámos** requires two distinct nonnegative integer scores; the higher score wins.
 - Completed rounds are locked. This version provides no user-facing rollback workflow.
+- Each tournament stores `maxTeamSize`, the maximum number of named player entries allowed on a team. New tournaments default to two; legacy records missing the field are read with the same effective two-player limit. Teams may have zero members or any smaller roster, and blank member inputs are discarded. Reducing the limit below an existing roster is rejected without changing that roster.
+- Team member names are stored in the existing `teams[].players` array. The bracket continues to use team names only; names remain available in the team directory and editor.

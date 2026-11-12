@@ -2,11 +2,15 @@ import { z } from 'zod'
 import { optimizePairings } from './matchmaking'
 import { generateUuid } from './uuid'
 
-export const TeamSchema = z.object({ id: z.string().uuid(), name: z.string().min(1).max(60), players: z.array(z.string().max(60)).max(2).default([]), registeredAt: z.number(), byeCount: z.number().int().nonnegative(), luckyLoser: z.boolean() })
+export const TeamSchema = z.object({ id: z.string().uuid(), name: z.string().min(1).max(60), players: z.array(z.string().max(60)).default([]), registeredAt: z.number(), byeCount: z.number().int().nonnegative(), luckyLoser: z.boolean() })
 export const MatchSchema = z.object({ id: z.string().uuid(), teamAId: z.string().uuid().nullable(), teamBId: z.string().uuid().nullable().default(null), status: z.enum(['pending', 'completed', 'bye']), winnerId: z.string().uuid().nullable().default(null), scoreA: z.number().int().nonnegative().nullable().default(null), scoreB: z.number().int().nonnegative().nullable().default(null), completedAt: z.number().nullable().default(null), version: z.number().int().nonnegative() })
 export const RoundSchema = z.object({ id: z.string().uuid(), number: z.number().int().positive(), status: z.enum(['active', 'lucky-loser-pending', 'ready', 'finalized']), matches: z.array(MatchSchema).default([]), byeEligible: z.array(z.string().uuid()).default([]), luckyLoserEligible: z.array(z.string().uuid()).default([]), luckyLoserId: z.string().uuid().nullable().default(null), luckyLoserDrawnAt: z.number().nullable().default(null), })
 export const TournamentSchema = z.object({
-  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
+  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), maxTeamSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(2), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
+}).superRefine((tournament, context) => {
+  tournament.teams.forEach((team, index) => {
+    if (team.players.length > tournament.maxTeamSize) context.addIssue({ code: 'custom', path: ['teams', index, 'players'], message: `A(z) ${team.name} csapatban több játékos van a megengedettnél (${tournament.maxTeamSize}).` })
+  })
 })
 
 export type Team = z.infer<typeof TeamSchema>
@@ -36,17 +40,19 @@ export function chooseSecure<T>(items: readonly T[]): T {
   return secureShuffle(items)[0]!
 }
 
-export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string }): Tournament {
+export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string; maxTeamSize?: number }): Tournament {
   const now = Date.now()
-  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, teams: [], rounds: [], championId: null, closed: false })
+  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, maxTeamSize: input.maxTeamSize ?? 2, teams: [], rounds: [], championId: null, closed: false })
 }
 
-export function addTeam(t: Tournament, input: { name: string; player1?: string; player2?: string }): Tournament {
+export function addTeam(t: Tournament, input: { name: string; players?: string[]; player1?: string; player2?: string }): Tournament {
   assert(t.status === 'registration' && !t.closed, 'A nevezés már lezárult.')
   assert(t.teams.length < 64, 'Legfeljebb 64 csapat nevezhet.')
   const name = input.name.trim()
   assert(name.length >= 2 && name.length <= 60, 'A csapatnév 2–60 karakter legyen.')
-  const team: Team = { id: uuid(), name, players: [input.player1?.trim(), input.player2?.trim()].filter((v): v is string => Boolean(v)), registeredAt: Date.now(), byeCount: 0, luckyLoser: false }
+  const players = cleanPlayers(input.players ?? [input.player1, input.player2])
+  assert(players.length <= t.maxTeamSize, `Legfeljebb ${t.maxTeamSize} játékos adható meg csapatonként.`)
+  const team: Team = { id: uuid(), name, players, registeredAt: Date.now(), byeCount: 0, luckyLoser: false }
   return updated(t, { teams: [...t.teams, team] })
 }
 
@@ -58,13 +64,22 @@ export function reopenTeamRegistration(t: Tournament, expectedVersion?: number):
   return updated(t, { status: 'registration', teams, rounds: [], championId: null })
 }
 
-export function editTeam(t: Tournament, teamId: string, input: { name: string; player1?: string; player2?: string }): Tournament {
+export function editTeam(t: Tournament, teamId: string, input: { name: string; players?: string[]; player1?: string; player2?: string }): Tournament {
   assert(!t.closed, 'A lezárt bajnokság nem szerkeszthető.')
   const name = input.name.trim()
   assert(name.length >= 2 && name.length <= 60, 'A csapatnév 2–60 karakter legyen.')
   assert(t.teams.some(team => team.id === teamId), 'A csapat nem található.')
-  const players = [input.player1?.trim(), input.player2?.trim()].filter((value): value is string => Boolean(value))
+  const players = cleanPlayers(input.players ?? [input.player1, input.player2])
+  assert(players.length <= t.maxTeamSize, `Legfeljebb ${t.maxTeamSize} játékos adható meg csapatonként.`)
   return updated(t, { teams: t.teams.map(team => team.id === teamId ? { ...team, name, players } : team) })
+}
+
+export function setMaxTeamSize(t: Tournament, maxTeamSize: number): Tournament {
+  assert(!t.closed, 'A lezárt bajnokság nem szerkeszthető.')
+  assert(Number.isSafeInteger(maxTeamSize) && maxTeamSize > 0, 'A csapatlétszám pozitív egész szám legyen.')
+  const largestRoster = Math.max(0, ...t.teams.map(team => team.players.length))
+  assert(maxTeamSize >= largestRoster, `A maximum nem csökkenthető ${largestRoster} fő alá, mert egy csapatnak már ennyi rögzített tagja van.`)
+  return updated(t, { maxTeamSize })
 }
 
 export function removeTeam(t: Tournament, teamId: string): Tournament {
@@ -269,3 +284,6 @@ export function importArchive(value: unknown): Tournament {
 export function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
 export function getTeam(t: Tournament, id: string): Team { const team = t.teams.find(item => item.id === id); if (!team) throw new Error('A csapat nem található.'); return team }
 function updated(t: Tournament, patch: Partial<Tournament>): Tournament { return TournamentSchema.parse({ ...t, ...patch, version: t.version + 1, updatedAt: Date.now() }) }
+function cleanPlayers(values: Array<string | undefined>): string[] {
+  return values.map(value => value?.trim() ?? '').filter(Boolean)
+}

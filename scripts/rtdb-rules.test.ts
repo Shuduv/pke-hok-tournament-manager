@@ -5,7 +5,7 @@ import { get, ref, runTransaction, set, update } from 'firebase/database'
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signOut, type Auth } from '@firebase/auth'
 import { deleteApp, initializeApp, type FirebaseApp } from '@firebase/app'
 import { readFile } from 'node:fs/promises'
-import { addTeam, createTournament, editTeam, generateRound, recordWinner, startTournament, TournamentSchema } from '../src/domain/tournament'
+import { addTeam, createTournament, editTeam, generateRound, recordWinner, setMaxTeamSize, startTournament, TournamentSchema } from '../src/domain/tournament'
 import { generateUuid } from '../src/domain/uuid'
 import { createTournamentRecord, persistTournamentMutation } from '../src/services/firebaseTransactions'
 import { signInWithLogin } from '../src/services/firebaseLogin'
@@ -88,12 +88,13 @@ describe('Realtime Database authorization rules', () => {
 
   it('persists first and later teams, restores omitted nested arrays, and advances tournament results', async () => {
     const organizer = environment.authenticatedContext('organizer').database()
-    const tournament = createTournament({ name: 'Lifecycle test', scoring: 'winner', visibility: 'private', ownerUid: 'organizer' })
+    const tournament = createTournament({ name: 'Lifecycle test', scoring: 'winner', visibility: 'private', ownerUid: 'organizer', maxTeamSize: 4 })
     await assertSucceeds(createTournamentRecord(organizer, tournament, 'organizer'))
     await assertSucceeds(get(ref(organizer, `tournaments/${tournament.id}`)))
 
     let saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => addTeam(current, { name: 'First team' })))
     expect(saved.teams).toHaveLength(1)
+    expect(saved.maxTeamSize).toBe(4)
     const firstStored = (await get(ref(organizer, `tournaments/${tournament.id}`))).val()
     const firstRawTeam = Object.values(firstStored.teams)[0] as Record<string, unknown>
     expect(firstRawTeam).not.toHaveProperty('players')
@@ -101,12 +102,15 @@ describe('Realtime Database authorization rules', () => {
 
     for (const input of [
       { name: 'Second team', player1: 'Player one' },
-      { name: 'Third team', player1: 'Player two', player2: 'Player three' },
+      { name: 'Third team', players: [' Player two ', 'Player three', 'Player four'] },
       { name: 'Fourth team' }
     ]) {
       saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => addTeam(current, input)))
     }
-    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => editTeam(current, saved.teams[1]!.id, { name: 'Edited second', player1: 'Updated player' })))
+    await expect(persistTournamentMutation(organizer, tournament.id, current => addTeam(current, { name: 'Over limit', players: ['1', '2', '3', '4', '5'] }))).rejects.toThrow('Legfeljebb 4 játékos')
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => editTeam(current, saved.teams[1]!.id, { name: 'Edited second', players: ['Updated player'] })))
+    await expect(persistTournamentMutation(organizer, tournament.id, current => setMaxTeamSize(current, 2))).rejects.toThrow('nem csökkenthető 3 fő alá')
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => setMaxTeamSize(current, 3)))
     saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => startTournament(current)))
     expect(saved.rounds).toHaveLength(1)
     expect(saved.rounds[0]!.matches.length).toBeGreaterThan(0)
@@ -124,7 +128,8 @@ describe('Realtime Database authorization rules', () => {
     const refreshed = TournamentSchema.parse((await get(ref(organizer, `tournaments/${tournament.id}`))).val())
     expect(refreshed.status).toBe('completed')
     expect(refreshed.teams).toHaveLength(4)
-    expect(refreshed.teams.map(team => team.players)).toEqual([[], ['Updated player'], ['Player two', 'Player three'], []])
+    expect(refreshed.maxTeamSize).toBe(3)
+    expect(refreshed.teams.map(team => team.players)).toEqual([[], ['Updated player'], ['Player two', 'Player three', 'Player four'], []])
     expect(refreshed.rounds).toHaveLength(2)
     expect(refreshed.championId).toBeTruthy()
   })
@@ -170,6 +175,19 @@ describe('Realtime Database authorization rules', () => {
     await assertFails(set(ref(organizer, 'tournaments/owned'), {
       ...snapshot.val(), ownerUids: { organizer: true, other: true }
     }))
+  })
+
+  it('accepts legacy tournaments without maxTeamSize and rejects invalid new limits', async () => {
+    const organizer = environment.authenticatedContext('organizer').database()
+    const current = createTournament({ name: 'Legacy fixture', scoring: 'winner', visibility: 'private', ownerUid: 'organizer' })
+    const { maxTeamSize: _maxTeamSize, ...legacy } = current
+    await environment.withSecurityRulesDisabled(async context => set(ref(context.database(), `tournaments/${legacy.id}`), legacy))
+    const path = `tournaments/${legacy.id}`
+    const loaded = (await get(ref(organizer, path))).val()
+    expect(TournamentSchema.parse(loaded).maxTeamSize).toBe(2)
+    await assertSucceeds(set(ref(organizer, path), { ...loaded, maxTeamSize: 6 }))
+    await assertFails(set(ref(organizer, path), { ...loaded, maxTeamSize: 0 }))
+    await assertFails(set(ref(organizer, path), { ...loaded, maxTeamSize: 2.5 }))
   })
 
   it('allows admins to list private tournaments', async () => {
