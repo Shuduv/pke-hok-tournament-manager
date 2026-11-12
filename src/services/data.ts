@@ -1,6 +1,6 @@
 import type { Tournament } from '../domain/tournament'
 
-export type User = { uid: string; email: string | null; isAdmin: boolean; isOrganizer: boolean; local: boolean }
+export type User = { uid: string; email: string | null; isAdmin: boolean; isOrganizer: boolean; isGlobalOrganizer: boolean; local: boolean }
 export interface TournamentData {
   readonly local: boolean
   subscribe(uid: string | null, listener: (items: Tournament[]) => void, fail: (error: Error) => void): () => void

@@ -1,8 +1,9 @@
 import { initializeApp, getApps } from '@firebase/app'
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut, type User as FirebaseUser } from '@firebase/auth'
+import { getAuth, onAuthStateChanged, signOut as firebaseSignOut, type User as FirebaseUser } from '@firebase/auth'
 import { getDatabase, get, onValue, ref, runTransaction, set, update, type DataSnapshot } from '@firebase/database'
 import { TournamentSchema, type Tournament } from '../domain/tournament'
 import { createTournamentRecord, persistTournamentMutation } from './firebaseTransactions'
+import { signInWithLogin } from './firebaseLogin'
 import type { TournamentData, User } from './data'
 
 const config = {
@@ -12,6 +13,7 @@ const config = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID
 }
+const hokLoginEmail = import.meta.env.VITE_HOK_LOGIN_EMAIL
 let services: { auth: ReturnType<typeof getAuth>; db: ReturnType<typeof getDatabase> } | undefined
 function getServices() {
   if (services) return services
@@ -24,7 +26,7 @@ function getServices() {
 if (import.meta.env.VITE_DATA_ADAPTER === 'firebase') getServices()
 const refFor = (id: string) => ref(getServices().db, `tournaments/${id}`)
 
-function mapUser(user: FirebaseUser | null): User | null { return user ? { uid: user.uid, email: user.email, isAdmin: false, isOrganizer: false, local: false } : null }
+function mapUser(user: FirebaseUser | null): User | null { return user ? { uid: user.uid, email: user.email, isAdmin: false, isOrganizer: false, isGlobalOrganizer: false, local: false } : null }
 function parseList(snapshot: DataSnapshot): Tournament[] { const data = snapshot.val() as Record<string, unknown> | null; return data ? Object.values(data).map(value => TournamentSchema.parse(value)).filter(item => !item.closed) : [] }
 function publicProjection(tournament: Tournament): Tournament { return TournamentSchema.parse({ ...tournament, ownerUids: { public: false } }) }
 
@@ -33,17 +35,20 @@ export const firebaseData: TournamentData = {
   local: false,
   subscribe(_uid, listener, fail) {
     const { auth, db } = getServices()
-    let publicItems: Tournament[] = [], privateItems: Tournament[] = [], adminItems: Tournament[] = []
-    const publish = () => { const map = new Map([...publicItems, ...privateItems, ...adminItems].map(item => [item.id, item])); listener([...map.values()]) }
+    let publicItems: Tournament[] = [], privateItems: Tournament[] = [], adminItems: Tournament[] = [], globalItems: Tournament[] = []
+    const publish = () => { const map = new Map([...publicItems, ...privateItems, ...adminItems, ...globalItems].map(item => [item.id, item])); listener([...map.values()]) }
     const stops: (() => void)[] = [onValue(ref(db, 'publicTournaments'), snapshot => { try { publicItems = parseList(snapshot); publish() } catch (error) { fail(error as Error) } }, error => fail(error))]
     let itemStops: (() => void)[] = []
     let membershipStop: (() => void) | undefined
     let adminRoleStop: (() => void) | undefined
     let adminItemsStop: (() => void) | undefined
+    let globalRoleStop: (() => void) | undefined
+    let globalItemsStop: (() => void) | undefined
     const authStop = onAuthStateChanged(auth, user => {
       itemStops.forEach(stop => stop()); itemStops = []; membershipStop?.(); membershipStop = undefined
       adminRoleStop?.(); adminRoleStop = undefined; adminItemsStop?.(); adminItemsStop = undefined
-      privateItems = []; adminItems = []; publish()
+      globalRoleStop?.(); globalRoleStop = undefined; globalItemsStop?.(); globalItemsStop = undefined
+      privateItems = []; adminItems = []; globalItems = []; publish()
       if (!user) return
       membershipStop = onValue(ref(db, `organizerTournaments/${user.uid}`), snapshot => {
         itemStops.forEach(stop => stop()); itemStops = []
@@ -54,6 +59,13 @@ export const firebaseData: TournamentData = {
         adminItemsStop?.(); adminItemsStop = undefined; adminItems = []
         if (snapshot.val() === true) adminItemsStop = onValue(ref(db, 'tournaments'), all => {
           try { adminItems = parseList(all); publish() } catch (error) { fail(error as Error) }
+        }, error => fail(error))
+        publish()
+      }, error => fail(error))
+      globalRoleStop = onValue(ref(db, `globalOrganizers/${user.uid}`), snapshot => {
+        globalItemsStop?.(); globalItemsStop = undefined; globalItems = []
+        if (snapshot.val() === true) globalItemsStop = onValue(ref(db, 'tournaments'), all => {
+          try { globalItems = parseList(all); publish() } catch (error) { fail(error as Error) }
         }, error => fail(error))
         publish()
       }, error => fail(error))
@@ -71,8 +83,8 @@ export const firebaseData: TournamentData = {
     const snapshot = await get(refFor(id))
     if (!snapshot.exists()) throw new Error('A bajnokság már nem található.')
     const tournament = TournamentSchema.parse(snapshot.val())
-    const [admin, organizer] = await Promise.all([get(ref(db, `admins/${uid}`)), get(ref(db, `organizers/${uid}`))])
-    if (admin.val() !== true && (organizer.val() !== true || tournament.ownerUids[uid] !== true)) throw new Error('Nincs jogosultságod a bajnokság törléséhez.')
+    const [admin, organizer, globalOrganizer] = await Promise.all([get(ref(db, `admins/${uid}`)), get(ref(db, `organizers/${uid}`)), get(ref(db, `globalOrganizers/${uid}`))])
+    if (admin.val() !== true && globalOrganizer.val() !== true && (organizer.val() !== true || tournament.ownerUids[uid] !== true)) throw new Error('Nincs jogosultságod a bajnokság törléséhez.')
     const paths: Record<string, unknown> = {
       [`tournaments/${id}`]: null,
       [`publicTournaments/${id}`]: null,
@@ -82,7 +94,7 @@ export const firebaseData: TournamentData = {
     try { await update(ref(db), paths) }
     catch { throw new Error('A törlés nem sikerült. Ellenőrizd a kapcsolatot és a jogosultságot, majd frissítsd az oldalt.') }
   },
-  async signIn(email, password) { const result = await signInWithEmailAndPassword(getServices().auth, email, password); return mapUser(result.user)! },
+  async signIn(identifier, password) { const result = await signInWithLogin(getServices().auth, identifier, password, hokLoginEmail); return mapUser(result.user)! },
   async signOut() { await firebaseSignOut(getServices().auth) },
   watchUser(listener) {
     const { auth, db } = getServices()
@@ -90,18 +102,19 @@ export const firebaseData: TournamentData = {
     const authStop = onAuthStateChanged(auth, user => {
       roleStops.forEach(stop => stop()); roleStops = []
       if (!user) { listener(null); return }
-      let isAdmin = false, isOrganizer = false
-      const publish = () => listener({ ...mapUser(user)!, isAdmin, isOrganizer })
+      let isAdmin = false, isOrganizer = false, isGlobalOrganizer = false
+      const publish = () => listener({ ...mapUser(user)!, isAdmin, isOrganizer, isGlobalOrganizer })
       roleStops.push(onValue(ref(db, `admins/${user.uid}`), snapshot => { isAdmin = snapshot.val() === true; publish() }))
       roleStops.push(onValue(ref(db, `organizers/${user.uid}`), snapshot => { isOrganizer = snapshot.val() === true; publish() }))
+      roleStops.push(onValue(ref(db, `globalOrganizers/${user.uid}`), snapshot => { isGlobalOrganizer = snapshot.val() === true; publish() }))
     })
     return () => { authStop(); roleStops.forEach(stop => stop()) }
   },
   async setOrganizer(uid, enabled) { await set(ref(getServices().db, `organizers/${uid}`), enabled ? true : null) },
   async assignTournamentOrganizer(tournamentId, uid, enabled) {
     const { db } = getServices()
-    const account = await get(ref(db, `organizers/${uid}`)), adminAccount = await get(ref(db, `admins/${uid}`))
-    if (!(account.val() === true || adminAccount.val() === true)) throw new Error('Előbb adj szervezői hozzáférést ennek a Firebase UID-nak.')
+    const account = await get(ref(db, `organizers/${uid}`)), adminAccount = await get(ref(db, `admins/${uid}`)), globalAccount = await get(ref(db, `globalOrganizers/${uid}`))
+    if (!(account.val() === true || adminAccount.val() === true || globalAccount.val() === true)) throw new Error('Előbb adj szervezői hozzáférést ennek a Firebase UID-nak.')
     const result = await runTransaction(refFor(tournamentId), current => {
       if (!current) return
       const t = TournamentSchema.parse(current), owners = { ...t.ownerUids }

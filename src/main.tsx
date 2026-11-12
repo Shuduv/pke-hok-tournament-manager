@@ -59,17 +59,17 @@ function App() {
       <div className="sidebar-status"><span className={`status-dot ${connection ? 'online' : 'offline'}`} />{dataAdapter.local ? 'Helyi fejlesztői mód' : connection ? 'Online kapcsolat' : 'Kapcsolat megszakadt'}</div>
       <button className="nav-link" onClick={() => setDark(!dark)}>{dark ? <Sun size={18}/> : <Moon size={18}/>} {dark ? 'Világos téma' : 'Sötét téma'}</button>
       <div className="user-card">
-        <div className="avatar">{user ? (user.email?.[0] ?? 'S').toLocaleUpperCase() : 'V'}</div>
-        <div className="user-info"><strong>{user ? (user.local ? 'Helyi szervező' : user.email) : 'Nyilvános nézet'}</strong><span>{user ? 'Szervezői hozzáférés' : 'Csak megtekintés'}</span></div>
+         <div className="avatar">{user ? (user.isGlobalOrganizer ? 'H' : user.email?.[0] ?? 'S').toLocaleUpperCase() : 'V'}</div>
+         <div className="user-info"><strong>{user ? (user.local ? 'Helyi szervező' : user.isGlobalOrganizer ? 'HÖK szervező' : user.email) : 'Nyilvános nézet'}</strong><span>{user ? 'Szervezői hozzáférés' : 'Csak megtekintés'}</span></div>
         {user ? <button className="icon-button" title="Kijelentkezés" onClick={() => void dataAdapter.signOut?.()}><LogOut size={17}/></button> : <button className="icon-button" title="Szervezői belépés" onClick={() => setLoginOpen(true)}><LogIn size={17}/></button>}
       </div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="mobile-brand"><Brand onClick={() => setSelected(null)}/></div><div className="breadcrumb"><span>HÖK</span><span className="crumb-slash">/</span><strong>{current?.name ?? 'Bajnokságok'}</strong></div><div className="top-actions"><span className={`connection-pill ${connection ? '' : 'disconnected'}`}><span className="status-dot"/>{connection ? 'Kapcsolódva' : 'Offline'}</span><button className="icon-button theme-toggle" onClick={() => setDark(!dark)} title={dark ? 'Világos téma' : 'Sötét téma'} aria-label={dark ? 'Világos téma' : 'Sötét téma'}>{dark ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="avatar top-avatar" onClick={() => user ? void dataAdapter.signOut?.() : setLoginOpen(true)} title={user ? 'Kijelentkezés' : 'Belépés'}>{user ? (user.email?.[0] ?? 'S') : <LogIn size={16}/>}</button></div></header>
-      {!current ? <Dashboard items={visibleItems.filter(t => !t.closed && t.name.toLocaleLowerCase('hu').includes(search.toLocaleLowerCase('hu')))} total={visibleItems.filter(t => !t.closed).length} search={search} setSearch={setSearch} user={user} canCreate={!!user && (user.local || user.isAdmin || user.isOrganizer)} onCreate={() => { if (!user) setLoginOpen(true); else if (user.local || user.isAdmin || user.isOrganizer) setCreateOpen(true); else notify('error', 'Nincs szervezői jogosultságod.') }} onSelect={setSelected} onImport={() => setImportOpen(true)} /> : <TournamentPage tournament={current} user={archives.some(t => t.id === current.id) ? null : user} mutate={mutate} notify={notify} onAssign={async (uid, enabled) => { try { if (!dataAdapter.assignTournamentOrganizer) throw new Error('A társszervezők kezelése csak Firebase módban érhető el.'); await dataAdapter.assignTournamentOrganizer(current.id, uid, enabled); notify('ok', enabled ? 'A társszervező megkapta a hozzáférést.' : 'A társszervező hozzáférését visszavontad.') } catch (error) { notify('error', error instanceof Error ? error.message : 'A hozzáférés módosítása nem sikerült.') } }} onBack={() => setSelected(null)} onDelete={() => deleteTournament(current.id)} />}
+       <header className="topbar"><div className="mobile-brand"><Brand onClick={() => setSelected(null)}/></div><div className="breadcrumb"><span>HÖK</span><span className="crumb-slash">/</span><strong>{current?.name ?? 'Bajnokságok'}</strong></div><div className="top-actions"><span className={`connection-pill ${connection ? '' : 'disconnected'}`}><span className="status-dot"/>{connection ? 'Kapcsolódva' : 'Offline'}</span><button className="icon-button theme-toggle" onClick={() => setDark(!dark)} title={dark ? 'Világos téma' : 'Sötét téma'} aria-label={dark ? 'Világos téma' : 'Sötét téma'}>{dark ? <Sun size={17}/> : <Moon size={17}/>}</button><button className="avatar top-avatar" onClick={() => user ? void dataAdapter.signOut?.() : setLoginOpen(true)} title={user ? 'Kijelentkezés' : 'Belépés'}>{user ? (user.isGlobalOrganizer ? 'H' : user.email?.[0] ?? 'S') : <LogIn size={16}/>}</button></div></header>
+       {!current ? <Dashboard items={visibleItems.filter(t => !t.closed && t.name.toLocaleLowerCase('hu').includes(search.toLocaleLowerCase('hu')))} total={visibleItems.filter(t => !t.closed).length} search={search} setSearch={setSearch} user={user} canCreate={!!user && (user.local || user.isAdmin || user.isOrganizer || user.isGlobalOrganizer)} onCreate={() => { if (!user) setLoginOpen(true); else if (user.local || user.isAdmin || user.isOrganizer || user.isGlobalOrganizer) setCreateOpen(true); else notify('error', 'Nincs szervezői jogosultságod.') }} onSelect={setSelected} onImport={() => setImportOpen(true)} /> : <TournamentPage tournament={current} user={archives.some(t => t.id === current.id) ? null : user} mutate={mutate} notify={notify} onAssign={async (uid, enabled) => { try { if (!dataAdapter.assignTournamentOrganizer) throw new Error('A társszervezők kezelése csak Firebase módban érhető el.'); await dataAdapter.assignTournamentOrganizer(current.id, uid, enabled); notify('ok', enabled ? 'A társszervező megkapta a hozzáférést.' : 'A társszervező hozzáférését visszavontad.') } catch (error) { notify('error', error instanceof Error ? error.message : 'A hozzáférés módosítása nem sikerült.') } }} onBack={() => setSelected(null)} onDelete={() => deleteTournament(current.id)} />}
     </main>
     <AnimatePresence>{toast && <motion.div className={`toast ${toast.kind}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}><span>{toast.kind === 'ok' ? <Check size={17}/> : <CircleHelp size={17}/>}</span>{toast.text}</motion.div>}</AnimatePresence>
-    {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} onLogin={async (email, password) => { try { if (!dataAdapter.signIn) throw new Error('A helyi mód nem igényel Firebase-fiókot.'); await dataAdapter.signIn(email, password); setLoginOpen(false); notify('ok', 'Sikeres bejelentkezés.') } catch (e) { if (dataAdapter.local) { await dataAdapter.signIn?.(email, password); setLoginOpen(false); notify('ok', 'Helyi szervezői munkamenet elindult.') } else notify('error', e instanceof Error ? e.message : 'A belépés nem sikerült.') } }} />}
+    {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} onLogin={async (identifier, password) => { if (!dataAdapter.signIn) throw new Error('A bejelentkezés ebben a módban nem érhető el.'); await dataAdapter.signIn(identifier, password); setLoginOpen(false); notify('ok', dataAdapter.local ? 'Helyi szervezői munkamenet elindult.' : 'Sikeres bejelentkezés.') }} />}
     {createOpen && <CreateDialog onClose={() => setCreateOpen(false)} onCreate={async values => { try { const t = createTournament({ ...values, ownerUid: uidOf(user) }); await dataAdapter.create(t, uidOf(user)); setCreateOpen(false); setSelected(t.id); notify('ok', 'A bajnokság létrejött.') } catch (e) { notify('error', e instanceof Error ? e.message : 'A létrehozás nem sikerült.') } }} />}
     {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onImport={t => { const archive = { ...t, visibility: 'private' as const }; setArchives(old => { const next = [...old.filter(x => x.id !== t.id), archive]; try { localStorage.setItem('hok-manager.archives.v1', JSON.stringify(next)) } catch { notify('error', 'Az archívum megnyílt, de a böngésző tárhelyére nem sikerült menteni.') } return next }); setImportOpen(false); setSelected(t.id); notify('ok', 'Az archívum megnyílt ebben a böngészőben.') }} notify={notify}/>}
     {settingsOpen && <OrganizerDialog onClose={() => setSettingsOpen(false)} onSave={async (uid, enabled) => { try { if (!dataAdapter.setOrganizer) throw new Error('A szervezői kezelés csak Firebase módban érhető el.'); await dataAdapter.setOrganizer(uid, enabled); notify('ok', enabled ? 'A szervező hozzáférést kapott.' : 'A szervező hozzáférését visszavontad.'); setSettingsOpen(false) } catch (error) { notify('error', error instanceof Error ? error.message : 'A módosítás nem sikerült.') } }} />}
@@ -104,7 +104,7 @@ function TournamentPage({ tournament: t, user, mutate, notify, onAssign, onBack,
   const [deleteOpen, setDeleteOpen] = useState(false)
   const matchesRef = useRef<HTMLDivElement>(null)
   const round = t.rounds.at(-1)
-  const editable = !!user && !t.closed && (user.local || user.isAdmin || (user.isOrganizer && t.ownerUids[user.uid] === true))
+  const editable = !!user && !t.closed && (user.local || user.isAdmin || user.isGlobalOrganizer || (user.isOrganizer && t.ownerUids[user.uid] === true))
   const run = (action: (x: Tournament) => Tournament) => mutate(t.id, action)
   const register = async (e: React.FormEvent) => { e.preventDefault(); if (!teamName.trim()) return; await run(x => addTeam(x, { name: teamName, player1: p1, player2: p2 })); setTeamName(''); setP1(''); setP2('') }
   const begin = () => void run(startTournament)
@@ -264,7 +264,35 @@ function exportCsv(t: Tournament) {
 function download(blob: Blob, name: string) { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url) }
 function slug(value: string) { return value.toLocaleLowerCase('hu').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-') || 'bajnoksag' }
 
-function LoginDialog({ onClose, onLogin }: { onClose: () => void; onLogin: (email: string, password: string) => Promise<void> }) { const [email, setEmail] = useState(''), [password, setPassword] = useState(''); return <Dialog onClose={onClose} title="Szervezői belépés"><p className="dialog-copy">A bajnokságok módosításához hitelesített szervezői fiók szükséges.</p><form className="dialog-form" onSubmit={e => { e.preventDefault(); void onLogin(email, password) }}><label>E-mail cím<input required type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)}/></label><label>Jelszó<input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)}/></label><button className="primary-button full" type="submit"><LogIn size={16}/> Bejelentkezés</button></form></Dialog> }
+function LoginDialog({ onClose, onLogin }: { onClose: () => void; onLogin: (identifier: string, password: string) => Promise<void> }) {
+  const [mode, setMode] = useState<'hok' | 'admin'>('hok')
+  const [identifier, setIdentifier] = useState('hok')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const changeMode = (next: 'hok' | 'admin') => { setMode(next); setIdentifier(next === 'hok' ? 'hok' : ''); setPassword(''); setError('') }
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault(); setError('')
+    if (mode === 'hok' && identifier.trim().toLocaleLowerCase('hu') !== 'hok') { setError('A HÖK felhasználónév: hok.'); return }
+    setLoading(true)
+    try { await onLogin(identifier, password) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Nem sikerült bejelentkezni. Ellenőrizd az adatokat, majd próbáld újra.') }
+    finally { setLoading(false) }
+  }
+  return <Dialog onClose={onClose} title="Szervezői belépés">
+    <p className="dialog-copy">A bajnokságok módosításához hitelesített szervezői fiók szükséges.</p>
+    <div className="login-mode" role="tablist" aria-label="Bejelentkezés módja">
+      <button type="button" role="tab" aria-selected={mode === 'hok'} className={mode === 'hok' ? 'selected' : ''} onClick={() => changeMode('hok')}>HÖK szervező</button>
+      <button type="button" role="tab" aria-selected={mode === 'admin'} className={mode === 'admin' ? 'selected' : ''} onClick={() => changeMode('admin')}>Adminisztrátor</button>
+    </div>
+    <form className="dialog-form" onSubmit={submit}>
+      <label>{mode === 'hok' ? 'Felhasználónév' : 'E-mail cím'}<input required autoFocus type={mode === 'hok' ? 'text' : 'email'} autoComplete="username" autoCapitalize="none" spellCheck={false} value={identifier} onChange={event => { setIdentifier(event.target.value); setError('') }} placeholder={mode === 'hok' ? 'hok' : 'nev@pelda.hu'}/></label>
+      <label>Jelszó<input required type="password" autoComplete="current-password" value={password} onChange={event => { setPassword(event.target.value); setError('') }}/></label>
+      {error && <p className="login-error" role="alert">{error}</p>}
+      <button className="primary-button full" type="submit" disabled={loading}>{loading ? 'Bejelentkezés…' : <><LogIn size={16}/> Bejelentkezés</>}</button>
+    </form>
+  </Dialog>
+}
 function CreateDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (v: { name: string; scoring: 'winner' | 'score'; visibility: 'public' | 'private' }) => Promise<void> }) {
   const [name, setName] = useState('')
   const [scoring, setScoring] = useState<'winner' | 'score'>('winner')

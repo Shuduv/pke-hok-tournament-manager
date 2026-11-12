@@ -29,7 +29,7 @@ export const localData: TournamentData = {
     localStorage.setItem(DELETED_STORE, JSON.stringify([...new Set([...deletedIds(), id])]))
     write(items.filter(item => item.id !== id)); publish()
   },
-  async signIn(email) { const user: User = { uid: 'local-organizer', email, isAdmin: true, isOrganizer: true, local: true }; localStorage.setItem('hok-manager.local-user', JSON.stringify(user)); publishUser(user); return user },
+  async signIn(email) { const user: User = { uid: 'local-organizer', email, isAdmin: true, isOrganizer: true, isGlobalOrganizer: false, local: true }; localStorage.setItem('hok-manager.local-user', JSON.stringify(user)); publishUser(user); return user },
   async signOut() { localStorage.removeItem('hok-manager.local-user'); publishUser(null) },
   watchUser(listener) { const stored = localStorage.getItem('hok-manager.local-user'); listener(stored ? JSON.parse(stored) as User : null); userListeners.add(listener); return () => userListeners.delete(listener) }
 }

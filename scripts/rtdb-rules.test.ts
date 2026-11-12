@@ -2,12 +2,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import 'firebase/compat/database'
 import { get, ref, runTransaction, set, update } from 'firebase/database'
+import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signOut, type Auth } from '@firebase/auth'
+import { deleteApp, initializeApp, type FirebaseApp } from '@firebase/app'
 import { readFile } from 'node:fs/promises'
 import { addTeam, createTournament, editTeam, generateRound, recordWinner, startTournament, TournamentSchema } from '../src/domain/tournament'
+import { generateUuid } from '../src/domain/uuid'
 import { createTournamentRecord, persistTournamentMutation } from '../src/services/firebaseTransactions'
+import { signInWithLogin } from '../src/services/firebaseLogin'
 
 const projectId = 'demo-pke-hok'
 let environment: RulesTestEnvironment
+let authApp: FirebaseApp
+let auth: Auth
 
 function tournament(id: string, ownerUid: string, visibility: 'private' | 'public' = 'private') {
   return {
@@ -22,6 +28,9 @@ function tournament(id: string, ownerUid: string, visibility: 'private' | 'publi
 beforeAll(async () => {
   const rules = await readFile('firebase/database.rules.json', 'utf8')
   environment = await initializeTestEnvironment({ projectId, database: { rules } })
+  authApp = initializeApp({ apiKey: 'emulator-api-key', authDomain: 'localhost', projectId }, `auth-test-${generateUuid()}`)
+  auth = getAuth(authApp)
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
 })
 
 beforeEach(async () => {
@@ -30,6 +39,7 @@ beforeEach(async () => {
     await set(ref(context.database()), {
       admins: { admin: true },
       organizers: { organizer: true, other: true },
+      globalOrganizers: { 'hok-user': true },
       tournaments: { owned: tournament('owned', 'organizer'), unrelated: tournament('unrelated', 'organizer') },
       organizerTournaments: { organizer: { owned: true, unrelated: true } },
       publicTournaments: { 'public-event': { ...tournament('public-event', 'organizer', 'public'), ownerUids: { public: false } } }
@@ -37,9 +47,28 @@ beforeEach(async () => {
   })
 })
 
-afterAll(async () => { if (environment) await environment.cleanup() })
+afterAll(async () => { if (environment) await environment.cleanup(); if (authApp) await deleteApp(authApp) })
 
 describe('Realtime Database authorization rules', () => {
+  it('authenticates the hok username through Firebase email/password and preserves admin email login', async () => {
+    const hokEmail = 'hok-organizer@pke-hok.test'
+    const hokPassword = `Emulator-${generateUuid()}!aA8`
+    await createUserWithEmailAndPassword(auth, hokEmail, hokPassword)
+    await signOut(auth)
+    const hokCredential = await signInWithLogin(auth, 'hok', hokPassword, hokEmail)
+    expect(hokCredential.user.email).toBe(hokEmail)
+    await signOut(auth)
+    await expect(signInWithLogin(auth, 'hok', `${hokPassword}wrong`, hokEmail)).rejects.toThrow('A felhasználónév vagy a jelszó helytelen.')
+    await expect(signInWithLogin(auth, 'hok', hokPassword)).rejects.toThrow('A HÖK szervezői belépés nincs konfigurálva.')
+
+    const adminEmail = 'admin@pke-hok.test'
+    const adminPassword = `Admin-${generateUuid()}!bB9`
+    await createUserWithEmailAndPassword(auth, adminEmail, adminPassword)
+    await signOut(auth)
+    const adminCredential = await signInWithLogin(auth, adminEmail, adminPassword, hokEmail)
+    expect(adminCredential.user.email).toBe(adminEmail)
+  })
+
   it('creates a tournament as an admin using the application schema and denies an unauthorized creator', async () => {
     const admin = environment.authenticatedContext('admin').database()
     const tournament = createTournament({ name: 'Admin creation', scoring: 'winner', visibility: 'public', ownerUid: 'admin' })
@@ -148,6 +177,33 @@ describe('Realtime Database authorization rules', () => {
     const snapshot = await assertSucceeds(get(ref(admin, 'tournaments')))
     expect(snapshot.child('owned').exists()).toBe(true)
     expect(snapshot.child('unrelated').exists()).toBe(true)
+  })
+
+  it('gives global HÖK organizers access to other users’ private tournaments without admin powers', async () => {
+    const hok = environment.authenticatedContext('hok-user').database()
+    const allTournaments = await assertSucceeds(get(ref(hok, 'tournaments')))
+    expect(allTournaments.child('owned').exists()).toBe(true)
+    expect((await assertSucceeds(get(ref(hok, 'tournaments/owned')))).exists()).toBe(true)
+    const owned = (await get(ref(hok, 'tournaments/owned'))).val()
+    await assertSucceeds(set(ref(hok, 'tournaments/owned'), { ...owned, name: 'Updated by HÖK' }))
+    await assertFails(set(ref(hok, 'admins/admin'), false))
+    await assertFails(set(ref(hok, 'admins/hok-user'), true))
+    await assertFails(set(ref(hok, 'globalOrganizers/hok-user'), false))
+    await assertFails(set(ref(hok, 'organizers/viewer'), true))
+  })
+
+  it('lets a global HÖK organizer create and delete tournaments while retaining tombstone protection', async () => {
+    const hok = environment.authenticatedContext('hok-user').database()
+    const tournament = createTournament({ name: 'HÖK managed', scoring: 'winner', visibility: 'private', ownerUid: 'hok-user' })
+    await assertSucceeds(createTournamentRecord(hok, tournament, 'hok-user'))
+    expect((await assertSucceeds(get(ref(hok, `tournaments/${tournament.id}`)))).exists()).toBe(true)
+    await assertSucceeds(update(ref(hok), {
+      [`tournaments/${tournament.id}`]: null,
+      [`publicTournaments/${tournament.id}`]: null,
+      [`organizerTournaments/hok-user/${tournament.id}`]: null,
+      [`deletedTournaments/${tournament.id}`]: { deletedBy: 'hok-user', deletedAt: 15 }
+    }))
+    await assertFails(createTournamentRecord(hok, tournament, 'hok-user'))
   })
 
   it('allows authorized deletion with a tombstone and blocks stale recreation', async () => {

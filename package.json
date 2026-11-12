@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude scripts/rtdb-rules.test.ts",
     "test:rules:unit": "vitest run scripts/rtdb-rules.test.ts",
-    "test:rules": "firebase emulators:exec --only database --project demo-pke-hok \"npm run test:rules:unit\""
+    "test:rules": "firebase emulators:exec --only auth,database --project demo-pke-hok \"npm run test:rules:unit\""
   },
   "dependencies": {
     "@firebase/app": "^0.16.6",

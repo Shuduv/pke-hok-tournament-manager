@@ -23,3 +23,5 @@ html[data-theme=dark] .tag.lucky-tag{background:#4a3b1c;color:#f6dfa0}
 html[data-theme=dark] .round-state{background:#344252;color:#e2eaf2}
 html[data-theme=dark] .round-state.done{background:#1d4635;color:#c2f0d4}
 html[data-theme=dark] .live-badge{color:#8ee0b5}
+
+.login-mode{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 15px;border-radius:10px;background:var(--surface-muted,#f1f5f8)}.login-mode button{min-height:38px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted,#697c8e);font-size:11px;font-weight:700}.login-mode button.selected{background:var(--surface,#fff);border-color:var(--line,#e4ebf0);color:var(--blue,#07599b);box-shadow:0 2px 5px #18334a0a}.login-error{margin:0;color:#b42318;font-size:12px;line-height:1.45}.dialog-form button:disabled{opacity:.72;cursor:wait}html[data-theme=dark] .login-mode{background:#1e3446}html[data-theme=dark] .login-mode button.selected{background:#29445b;border-color:#35495d;color:#9cc9f1}
