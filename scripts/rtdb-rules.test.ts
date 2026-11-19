@@ -9,6 +9,7 @@ import { addTeam, createTournament, editTeam, generateRound, recordThirdPlaceWin
 import { generateUuid } from '../src/domain/uuid'
 import { createTournamentRecord, persistTournamentMutation } from '../src/services/firebaseTransactions'
 import { signInWithLogin } from '../src/services/firebaseLogin'
+import { recordLeagueFinalGame, recordRoundRobinResult, setLeagueFinalFormat, startLeaguePlayoffs, startRoundRobinTournament } from '../src/domain/roundRobin'
 
 const projectId = 'demo-pke-hok'
 let environment: RulesTestEnvironment
@@ -84,6 +85,30 @@ describe('Realtime Database authorization rules', () => {
     const viewer = environment.authenticatedContext('viewer').database()
     const unauthorizedTournament = createTournament({ name: 'Unauthorized', scoring: 'winner', visibility: 'private', ownerUid: 'viewer' })
     await assertFails(createTournamentRecord(viewer, unauthorizedTournament, 'viewer'))
+  })
+
+  it('persists round-robin fixtures, results, standings inputs and playoff series through the Firebase transaction path', async () => {
+    const organizer = environment.authenticatedContext('organizer').database()
+    let tournament = createTournament({ name: 'League Firebase flow', scoring: 'winner', visibility: 'private', ownerUid: 'organizer', format: 'roundRobin' })
+    tournament = addTeam(tournament, { name: 'Alpha' })
+    tournament = addTeam(tournament, { name: 'Beta' })
+    await assertSucceeds(createTournamentRecord(organizer, tournament, 'organizer'))
+    let saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => startRoundRobinTournament(current)))
+    expect(saved.roundRobin?.matches).toHaveLength(1)
+    const fixture = saved.roundRobin!.matches[0]!
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => recordRoundRobinResult(current, fixture.id, { winnerId: fixture.teamAId, scoreA: null, scoreB: null })))
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => startLeaguePlayoffs(current)))
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => setLeagueFinalFormat(current, 3, 'organizer')))
+    const finalist = saved.roundRobin!.final!.teamAId
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => recordLeagueFinalGame(current, { winnerId: finalist, scoreA: null, scoreB: null })))
+    saved = await assertSucceeds(persistTournamentMutation(organizer, tournament.id, current => recordLeagueFinalGame(current, { winnerId: finalist, scoreA: null, scoreB: null })))
+    const persisted = TournamentSchema.parse((await get(ref(organizer, `tournaments/${tournament.id}`))).val())
+    expect(persisted.format).toBe('roundRobin')
+    expect(persisted.roundRobin?.matches[0]?.winnerId).toBe(fixture.teamAId)
+    expect(persisted.roundRobin?.final?.bestOf).toBe(3)
+    expect(persisted.roundRobin?.final?.games).toHaveLength(2)
+    expect(persisted.championId).toBe(finalist)
+    expect(persisted.status).toBe('completed')
   })
 
   it('persists first and later teams, restores omitted nested arrays, and advances tournament results', async () => {

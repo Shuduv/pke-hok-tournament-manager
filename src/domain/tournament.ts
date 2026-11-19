@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { optimizePairings } from './matchmaking'
 import { generateUuid } from './uuid'
+import { LeagueSchema } from './leagueSchema'
 
 export const TeamSchema = z.object({ id: z.string().uuid(), name: z.string().min(1).max(60), players: z.array(z.string().max(60)).default([]), registeredAt: z.number(), byeCount: z.number().int().nonnegative(), luckyLoser: z.boolean() })
 export const MatchSchema = z.object({ id: z.string().uuid(), teamAId: z.string().uuid().nullable(), teamBId: z.string().uuid().nullable().default(null), status: z.enum(['pending', 'completed', 'bye']), winnerId: z.string().uuid().nullable().default(null), scoreA: z.number().int().nonnegative().nullable().default(null), scoreB: z.number().int().nonnegative().nullable().default(null), completedAt: z.number().nullable().default(null), version: z.number().int().nonnegative() })
 export const RoundSchema = z.object({ id: z.string().uuid(), number: z.number().int().positive(), status: z.enum(['active', 'lucky-loser-pending', 'ready', 'finalized']), matches: z.array(MatchSchema).default([]), byeEligible: z.array(z.string().uuid()).default([]), luckyLoserEligible: z.array(z.string().uuid()).default([]), luckyLoserId: z.string().uuid().nullable().default(null), luckyLoserDrawnAt: z.number().nullable().default(null), })
 export const TournamentSchema = z.object({
-  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), rankingMode: z.enum(['top1', 'top3']).default('top1'), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), maxTeamSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(2), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), thirdPlaceMatch: MatchSchema.nullable().default(null), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
+  schemaVersion: z.literal(1), id: z.string().uuid(), name: z.string().min(2).max(80), description: z.string().max(500).default(''), location: z.string().max(120).default(''), date: z.string().default(''), scoring: z.enum(['winner', 'score']), visibility: z.enum(['public', 'private']), rankingMode: z.enum(['top1', 'top3']).default('top1'), format: z.enum(['knockout', 'roundRobin']).default('knockout'), roundRobin: LeagueSchema.nullable().default(null), status: z.enum(['registration', 'active', 'completed']), createdAt: z.number(), updatedAt: z.number(), version: z.number().int().nonnegative(), ownerUids: z.record(z.string(), z.boolean()), maxTeamSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(2), teams: z.array(TeamSchema).max(64).default([]), rounds: z.array(RoundSchema).default([]), thirdPlaceMatch: MatchSchema.nullable().default(null), championId: z.string().uuid().nullable().default(null), closed: z.boolean()
 }).superRefine((tournament, context) => {
   tournament.teams.forEach((team, index) => {
     if (team.players.length > tournament.maxTeamSize) context.addIssue({ code: 'custom', path: ['teams', index, 'players'], message: `A(z) ${team.name} csapatban több játékos van a megengedettnél (${tournament.maxTeamSize}).` })
@@ -20,6 +21,43 @@ export const TournamentSchema = z.object({
     if (tournament.scoring === 'score' && bronze.status === 'completed' && (bronze.scoreA === null || bronze.scoreB === null || bronze.scoreA === bronze.scoreB || bronze.winnerId !== (bronze.scoreA > bronze.scoreB ? bronze.teamAId : bronze.teamBId))) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A bronzmérkőzés pontszáma és győztese nem egyezik.' })
     if (bronze.status === 'pending' && (bronze.scoreA !== null || bronze.scoreB !== null)) context.addIssue({ code: 'custom', path: ['thirdPlaceMatch'], message: 'A még le nem játszott bronzmérkőzés nem tartalmazhat pontszámot.' })
   }
+  if (tournament.format === 'roundRobin' && !tournament.roundRobin) context.addIssue({ code: 'custom', path: ['roundRobin'], message: 'A körmérkőzéses bajnokság adatai hiányoznak.' })
+  if (tournament.format === 'knockout' && tournament.roundRobin) context.addIssue({ code: 'custom', path: ['roundRobin'], message: 'Az egyenes kieséses bajnokság nem tartalmazhat körmérkőzéses adatokat.' })
+  if (tournament.roundRobin) {
+    const teamIds = new Set(tournament.teams.map(team => team.id))
+    const fixtures = new Set<string>()
+    if (teamIds.size !== tournament.teams.length) context.addIssue({ code: 'custom', path: ['teams'], message: 'A csapatazonosítók nem ismétlődhetnek.' })
+    for (const match of tournament.roundRobin.matches) {
+      if (!teamIds.has(match.teamAId) || !teamIds.has(match.teamBId) || match.teamAId === match.teamBId) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A körmérkőzés résztvevői érvénytelenek.' })
+      const pair = [match.teamAId, match.teamBId].sort().join(':')
+      if (fixtures.has(pair)) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'Egy csapat párja nem szerepelhet kétszer az alapszakaszban.' })
+      fixtures.add(pair)
+      if (match.status === 'completed' && match.winnerId !== match.teamAId && match.winnerId !== match.teamBId) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A rögzített győztes nem vesz részt a mérkőzésen.' })
+      if (match.status === 'pending' && match.winnerId !== null) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A függő mérkőzéshez nem tartozhat győztes.' })
+      if (match.status === 'pending' && (match.scoreA !== null || match.scoreB !== null)) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A függő mérkőzés nem tartalmazhat pontszámot.' })
+      if (tournament.scoring === 'winner' && (match.scoreA !== null || match.scoreB !== null)) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A győztes alapú pontozás nem tárolhat pontszámot.' })
+      if (tournament.scoring === 'score' && match.status === 'completed' && (match.scoreA === null || match.scoreB === null || match.scoreA === match.scoreB || match.winnerId !== (match.scoreA > match.scoreB ? match.teamAId : match.teamBId))) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A körmérkőzés pontszáma és győztese nem egyezik.' })
+    }
+    if (tournament.roundRobin.phase !== 'setup' && fixtures.size !== tournament.teams.length * (tournament.teams.length - 1) / 2) context.addIssue({ code: 'custom', path: ['roundRobin', 'matches'], message: 'A körmérkőzésnek minden csapatpárt pontosan egyszer kell tartalmaznia.' })
+    tournament.roundRobin.tieBreakDecisions.forEach(decision => {
+      if (new Set(decision.teamIds).size !== decision.teamIds.length || new Set(decision.orderedTeamIds).size !== decision.orderedTeamIds.length || decision.teamIds.length !== decision.orderedTeamIds.length || decision.teamIds.some(id => !teamIds.has(id)) || decision.orderedTeamIds.some(id => !decision.teamIds.includes(id))) context.addIssue({ code: 'custom', path: ['roundRobin', 'tieBreakDecisions'], message: 'A holtverseny-feloldási napló csapatlistája hibás.' })
+    })
+    const series = tournament.roundRobin.final
+    if (series) {
+      if (!teamIds.has(series.teamAId) || !teamIds.has(series.teamBId) || series.teamAId === series.teamBId) context.addIssue({ code: 'custom', path: ['roundRobin', 'final'], message: 'A döntő résztvevői érvénytelenek.' })
+      if (series.games.some(game => game.winnerId !== series.teamAId && game.winnerId !== series.teamBId)) context.addIssue({ code: 'custom', path: ['roundRobin', 'final', 'games'], message: 'A döntő egyik menetének győztese nem döntős.' })
+      if (tournament.scoring === 'winner' && series.games.some(game => game.scoreA !== null || game.scoreB !== null)) context.addIssue({ code: 'custom', path: ['roundRobin', 'final', 'games'], message: 'A győztes alapú döntő nem tartalmazhat pontszámot.' })
+      if (series.games.some(game => tScoreInvalid(tournament.scoring, game.scoreA, game.scoreB, game.winnerId, series.teamAId, series.teamBId))) context.addIssue({ code: 'custom', path: ['roundRobin', 'final', 'games'], message: 'A döntő menet pontszáma és győztese nem egyezik.' })
+      const target = Math.ceil(series.bestOf / 2)
+      const winsA = series.games.filter(game => game.winnerId === series.teamAId).length
+      const winsB = series.games.filter(game => game.winnerId === series.teamBId).length
+      const clinched = winsA >= target ? series.teamAId : winsB >= target ? series.teamBId : null
+      if (series.status === 'completed' && (!clinched || series.winnerId !== clinched)) context.addIssue({ code: 'custom', path: ['roundRobin', 'final'], message: 'A döntősorozat lezárási állapota érvénytelen.' })
+      if (series.status === 'pending' && (series.winnerId !== null || clinched)) context.addIssue({ code: 'custom', path: ['roundRobin', 'final'], message: 'A függő döntősorozat győztesi állapota érvénytelen.' })
+    }
+    const playoffMatch = tournament.roundRobin.bronzeMatch
+    if (playoffMatch && (!teamIds.has(playoffMatch.teamAId) || !teamIds.has(playoffMatch.teamBId) || playoffMatch.teamAId === playoffMatch.teamBId || playoffMatch.status === 'completed' && playoffMatch.winnerId !== playoffMatch.teamAId && playoffMatch.winnerId !== playoffMatch.teamBId)) context.addIssue({ code: 'custom', path: ['roundRobin', 'bronzeMatch'], message: 'A bronzmérkőzés résztvevői vagy eredménye hibás.' })
+  }
 })
 
 export type Team = z.infer<typeof TeamSchema>
@@ -27,6 +65,11 @@ export type Match = z.infer<typeof MatchSchema>
 export type Round = z.infer<typeof RoundSchema>
 export type Tournament = z.infer<typeof TournamentSchema>
 export type ScoringMode = Tournament['scoring']
+export type TournamentFormat = Tournament['format']
+
+function tScoreInvalid(scoring: ScoringMode, scoreA: number | null, scoreB: number | null, winnerId: string, teamAId: string, teamBId: string): boolean {
+  return scoring === 'score' && (scoreA === null || scoreB === null || scoreA === scoreB || winnerId !== (scoreA > scoreB ? teamAId : teamBId))
+}
 
 const uuid = generateUuid
 
@@ -51,9 +94,11 @@ export function chooseSecure<T>(items: readonly T[]): T {
 
 export type RankingMode = 'top1' | 'top3'
 
-export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string; maxTeamSize?: number; rankingMode?: RankingMode }): Tournament {
+export function createTournament(input: { name: string; description?: string; location?: string; date?: string; scoring: ScoringMode; visibility: 'public' | 'private'; ownerUid: string; maxTeamSize?: number; rankingMode?: RankingMode; format?: TournamentFormat }): Tournament {
   const now = Date.now()
-  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, rankingMode: input.rankingMode ?? 'top1', status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, maxTeamSize: input.maxTeamSize ?? 2, teams: [], rounds: [], thirdPlaceMatch: null, championId: null, closed: false })
+  const format = input.format ?? 'knockout'
+  const roundRobin = format === 'roundRobin' ? { phase: 'setup', matches: [], bronzeEnabled: true, final: null, bronzeMatch: null, tieBreakDecisions: [], playoffArchives: [], finalHistory: [] } : null
+  return TournamentSchema.parse({ schemaVersion: 1, id: uuid(), name: input.name.trim(), description: input.description?.trim() ?? '', location: input.location?.trim() ?? '', date: input.date ?? '', scoring: input.scoring, visibility: input.visibility, rankingMode: input.rankingMode ?? 'top1', format, roundRobin, status: 'registration', createdAt: now, updatedAt: now, version: 0, ownerUids: { [input.ownerUid]: true }, maxTeamSize: input.maxTeamSize ?? 2, teams: [], rounds: [], thirdPlaceMatch: null, championId: null, closed: false })
 }
 
 export function addTeam(t: Tournament, input: { name: string; players?: string[]; player1?: string; player2?: string }): Tournament {

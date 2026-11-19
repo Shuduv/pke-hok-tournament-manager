@@ -21,6 +21,7 @@ The automated domain suite runs with `npm test`; strict TypeScript checking is a
 - Hungarian responsive dashboard and tournament workspace, with the supplied PKE HÖK logo, light/dark themes, and offline state indicator.
 - Tournament setup, team registration, winner-only and score-based results, random round matchmaking, BYEs, Lucky Loser eligibility and draw, champion screen, history, and actual match-list bracket.
 - Connected SVG bracket lines are derived from the team IDs in persisted consecutive rounds, including BYE advancement, Lucky Loser returns, and the champion. Round stats distinguish generated rounds, completed rounds, and played matches.
+- Two tournament formats: the existing knockout mode and a generic round-robin league with one fixture per team pair, an automatically recalculated wins/losses/points table, head-to-head mini-tables, logged organizer tie-breaks, optional bronze match, and BO1/BO3/BO5 final series. If regular-season results change after playoffs, the old playoff results are archived before new qualification is allowed.
 - Versioned JSON export and schema-validated JSON import. Imports open read-only and remain browser-local. Print view can be saved as PDF by the browser.
 - Distinct local and Firebase adapters. Firebase operations use Realtime Database transactions at one tournament record; the Firebase adapter fails clearly when configuration is missing.
 - Firebase Realtime Database rules, a Firebase CLI config, Vite PWA manifest/service worker, Cloudflare Pages SPA routing, and setup docs.
@@ -39,7 +40,7 @@ Firebase is optional for local development. To use production synchronization:
 8. To let the second organizer co-manage an event, add them globally under **Szervezők kezelése**, then open the tournament as admin and add their UID in **Szervezői hozzáférés**. They will receive a scoped live listener for that tournament.
 9. Restart Vite after changing environment variables. Create an initial tournament and share its public link by deploying the app on Cloudflare Pages.
 
-For local rule iteration, install Firebase CLI and use the Realtime Database Emulator. Never use production rules with test credentials or commit `.env.local` or service account keys.
+For local rule iteration, install Firebase CLI and use the Realtime Database Emulator (`npm run test:rules`). Never use production rules with test credentials or commit `.env.local` or service account keys. The round-robin format adds an optional `format` field to tournament records; existing records without it remain knockout tournaments. The current root rule does not reject extra record fields, so the app can write the new format with the currently deployed rule. Deploy the updated `firebase/database.rules.json` to explicitly validate that `format` is either `knockout` or `roundRobin`.
 
 ## Cloudflare Pages
 

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTournament } from '../domain/tournament'
+import { addTeam } from '../domain/tournament'
+import { recordRoundRobinResult, startRoundRobinTournament } from '../domain/roundRobin'
 import { localData } from './localData'
 
 class MemoryStorage {
@@ -34,5 +36,23 @@ describe('local tournament deletion adapter', () => {
     const tournament = createTournament({ name: 'Próba kupa', scoring: 'winner', visibility: 'private', ownerUid: 'local-organizer' })
     await localData.create(tournament, 'local-organizer')
     await expect(localData.remove(tournament.id, 'viewer')).rejects.toThrow('Nincs jogosultságod')
+  })
+})
+
+describe('round-robin local persistence', () => {
+  it('persists generated matches and results through the local adapter', async () => {
+    useMemoryStorage()
+    let tournament = createTournament({ name: 'Helyi körmérkőzés', scoring: 'winner', visibility: 'private', ownerUid: 'local-organizer', format: 'roundRobin' })
+    tournament = addTeam(tournament, { name: 'Első csapat' })
+    tournament = addTeam(tournament, { name: 'Második csapat' })
+    tournament = startRoundRobinTournament(tournament)
+    await localData.create(tournament, 'local-organizer')
+    const fixture = tournament.roundRobin!.matches[0]!
+    await localData.transact(tournament.id, 'local-organizer', current => recordRoundRobinResult(current, fixture.id, { winnerId: fixture.teamAId, scoreA: null, scoreB: null }))
+    let stored = ''
+    const stop = localData.subscribe(null, items => { stored = JSON.stringify(items.find(item => item.id === tournament.id)) }, error => { throw error })
+    stop()
+    expect(JSON.parse(stored).roundRobin.matches[0].winnerId).toBe(fixture.teamAId)
+    expect(JSON.parse(stored).format).toBe('roundRobin')
   })
 })
